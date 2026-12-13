@@ -1,4 +1,3 @@
-
 import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
@@ -17,53 +16,95 @@ dotenv.config();
 const app = express();
 const PORT = process.env.PORT || 5000;
 
+// CORS
+const allowedOrigins = [
+  "http://localhost:5174",
+  process.env.FRONTEND_URL
+].filter(Boolean);
+
 app.use(
   cors({
-    origin: "http://localhost:5174"
+    origin: allowedOrigins,
+    credentials: true
   })
 );
 
 app.use(express.json());
 
-app.get("/", (req, res) => {
+// Connect MongoDB once and reuse connection
+let dbConnectionPromise;
+
+const ensureDBConnection = async () => {
+  if (!dbConnectionPromise) {
+    dbConnectionPromise = connectDB().catch((error) => {
+      dbConnectionPromise = null;
+      throw error;
+    });
+  }
+
+  const connected = await dbConnectionPromise;
+  app.locals.dbConnected = connected;
+
+  if (!connected) {
+    throw new Error("MongoDB connection failed");
+  }
+
+  return connected;
+};
+
+// API routes
+app.get("/", async (req, res) => {
   res.status(200).json({
     success: true,
     message: "AI Smart Assistant API is running."
   });
 });
 
-// Signup and login
 app.use("/api/auth", authRoutes);
-
-// Protected chat routes
 app.use("/api/chat", chatRoutes);
 
+// Error handling
 app.use(notFound);
 app.use(errorHandler);
 
-const startServer = async () => {
+// Vercel serverless handler
+const handler = async (req, res) => {
   try {
     if (!process.env.JWT_SECRET) {
-      throw new Error("JWT_SECRET is missing in .env");
+      return res.status(500).json({
+        success: false,
+        message: "JWT_SECRET is missing."
+      });
     }
 
-    const connected = await connectDB();
+    await ensureDBConnection();
 
-    app.locals.dbConnected = connected;
-
-    app.listen(PORT, () => {
-      console.log(`Backend running at http://localhost:${PORT}`);
-
-      console.log(
-        connected
-          ? "MongoDB is connected."
-          : "MongoDB is unavailable."
-      );
-    });
+    return app(req, res);
   } catch (error) {
-    console.error("Server startup error:", error.message);
-    process.exit(1);
+    console.error("Backend error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Server or database connection error."
+    });
   }
 };
 
-startServer();
+// Local development
+if (process.env.NODE_ENV !== "production") {
+  const startServer = async () => {
+    try {
+      await ensureDBConnection();
+
+      app.listen(PORT, () => {
+        console.log(`Backend running at http://localhost:${PORT}`);
+      });
+    } catch (error) {
+      console.error("Server startup error:", error.message);
+    }
+  };
+
+  startServer();
+}
+
+export default handler;

@@ -1,6 +1,14 @@
-
 import mongoose from "mongoose";
 import dns from "node:dns";
+
+let cached = global.mongoose;
+
+if (!cached) {
+  cached = global.mongoose = {
+    conn: null,
+    promise: null
+  };
+}
 
 export const connectDB = async () => {
   const mongoUri = process.env.MONGODB_URI;
@@ -11,21 +19,35 @@ export const connectDB = async () => {
   }
 
   try {
-    // Use Google DNS
-    dns.setServers(["8.8.8.8"]);
+    // Google DNS
+    dns.setServers(["8.8.8.8", "8.8.4.4"]);
 
-    console.log("Connecting to MongoDB Atlas...");
+    // Reuse existing connection
+    if (cached.conn) {
+      return true;
+    }
 
-    await mongoose.connect(mongoUri, {
-      serverSelectionTimeoutMS: 15000,
-      connectTimeoutMS: 15000
-    });
+    // Create connection only once
+    if (!cached.promise) {
+      cached.promise = mongoose.connect(mongoUri, {
+        serverSelectionTimeoutMS: 15000,
+        connectTimeoutMS: 15000
+      });
+    }
+
+    await cached.promise;
+
+    cached.conn = mongoose.connection;
 
     console.log("MongoDB connected successfully!");
+
     return true;
 
   } catch (error) {
+    cached.promise = null;
+
     console.error("MongoDB connection failed:", error.message);
+
     return false;
   }
 };
